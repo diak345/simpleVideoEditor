@@ -20,6 +20,7 @@ declare global {
   interface Window {
     api: {
       openVideo: () => Promise<{ filePath: string; fileUrl: string; fps: number } | null>;
+      readForPlayback: (payload: { filePath: string }) => Promise<{ bytes: Uint8Array; mime: string }>;
       saveVideo: () => Promise<string | null>;
       exportCrop: (payload: {
         input: string;

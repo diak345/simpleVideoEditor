@@ -37,16 +37,19 @@ function toRealOverlays(
   displayW: number,
   displayH: number,
   realW: number,
-  realH: number
+  realH: number,
+  realCrop: Crop
 ): ExportOverlay[] {
   const sx = realW / displayW;
   const sy = realH / displayH;
+  const ox = realCrop.x;
+  const oy = realCrop.y;
   return overlays.map((item) => {
     if (item.type === "text") {
       return {
         type: "text",
-        x: Math.round(item.x * sx),
-        y: Math.round(item.y * sy),
+        x: Math.round(item.x * sx) - ox,
+        y: Math.round(item.y * sy) - oy,
         text: item.text,
         fontSize: Math.max(8, Math.round(item.fontSize * ((sx + sy) / 2))),
         start: item.startFrame,
@@ -56,8 +59,8 @@ function toRealOverlays(
     if (item.type === "rect") {
       return {
         type: "rect",
-        x: Math.round(item.x * sx),
-        y: Math.round(item.y * sy),
+        x: Math.round(item.x * sx) - ox,
+        y: Math.round(item.y * sy) - oy,
         width: Math.round(item.width * sx),
         height: Math.round(item.height * sy),
         start: item.startFrame,
@@ -67,8 +70,8 @@ function toRealOverlays(
     if (item.type === "circle") {
       return {
         type: "circle",
-        x: Math.round(item.x * sx),
-        y: Math.round(item.y * sy),
+        x: Math.round(item.x * sx) - ox,
+        y: Math.round(item.y * sy) - oy,
         radius: Math.round(item.radius * ((sx + sy) / 2)),
         start: item.startFrame,
         end: item.endFrame,
@@ -76,8 +79,8 @@ function toRealOverlays(
     }
     return {
       type: "arrow",
-      x: Math.round(item.x * sx),
-      y: Math.round(item.y * sy),
+      x: Math.round(item.x * sx) - ox,
+      y: Math.round(item.y * sy) - oy,
       points: [0, 0, Math.round((item.points[2] ?? 0) * sx), Math.round((item.points[3] ?? 0) * sy)],
       strokeWidth: Math.max(1, Math.round(item.strokeWidth * ((sx + sy) / 2))),
       start: item.startFrame,
@@ -158,10 +161,44 @@ function TimelineView(props: {
   });
 
   const cursorPercent = props.durationFrames > 0 ? (props.currentFrame / props.durationFrames) * 100 : 0;
+  const tickStep = Math.max(1, Math.round(props.fps));
+  const ticks: number[] = [];
+  for (let f = 0; f <= props.durationFrames; f += tickStep) ticks.push(f);
 
   return (
     <div className="timeline">
+      <div style={{ display: "grid", gridTemplateColumns: "140px 1fr", fontSize: 11, opacity: 0.9 }}>
+        <div style={{ padding: "4px 8px", borderRight: "1px solid rgba(255,255,255,0.12)" }}>Ruler</div>
+        <div style={{ position: "relative", height: 20, overflow: "hidden" }}>
+          {ticks.map((f) => (
+            <div
+              key={`tick-${f}`}
+              style={{
+                position: "absolute",
+                left: `${(f / Math.max(props.durationFrames, 1)) * 100}%`,
+                top: 0,
+                transform: "translateX(-50%)",
+                whiteSpace: "nowrap",
+              }}
+            >
+              {f}
+            </div>
+          ))}
+        </div>
+      </div>
       <div ref={setTimelineRef} style={{ ...style, border: "1px solid rgba(255,255,255,0.16)", borderRadius: 8, overflow: "hidden" }}>
+        <div
+          style={{
+            position: "absolute",
+            left: `${cursorPercent}%`,
+            top: 0,
+            bottom: 0,
+            width: 2,
+            background: "#ff6b6b",
+            zIndex: 20,
+            pointerEvents: "none",
+          }}
+        />
         <TimelineRow
           rowId="trim-row"
           itemId="trim-item"
@@ -183,7 +220,11 @@ function TimelineView(props: {
       </div>
       <div style={{ marginTop: 8 }}>
         <input type="range" min={0} max={Math.max(props.durationFrames, 1)} step={1} value={Math.min(props.currentFrame, props.durationFrames)} onChange={(e) => props.onSeekFrame(Number(e.target.value))} disabled={props.durationFrames <= 0} />
-        <div>再生位置: f{props.currentFrame} ({frameToSec(props.currentFrame, props.fps).toFixed(2)}s / {cursorPercent.toFixed(1)}%)</div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => props.onSeekFrame(Math.max(0, props.currentFrame - 1))}>-1f</button>
+          <button onClick={() => props.onSeekFrame(Math.min(props.durationFrames, props.currentFrame + 1))}>+1f</button>
+          <div>再生位置: f{props.currentFrame} ({frameToSec(props.currentFrame, props.fps).toFixed(2)}s / {cursorPercent.toFixed(1)}%)</div>
+        </div>
       </div>
     </div>
   );
@@ -197,6 +238,7 @@ export function App() {
   const [realSize, setRealSize] = useState({ width: 0, height: 0, duration: 0 });
   const [crop, setCrop] = useState<Crop | null>(null);
   const [fps, setFps] = useState(30);
+  const [timelineOriginSec, setTimelineOriginSec] = useState(0);
   const [trim, setTrim] = useState<TrimFrames>({ inFrame: 0, outFrame: 1 });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -242,13 +284,30 @@ export function App() {
     if (!videoRef.current || !videoUrl) return;
     videoRef.current.load();
   }, [videoUrl]);
+  useEffect(() => {
+    return () => {
+      if (videoUrl.startsWith("blob:")) URL.revokeObjectURL(videoUrl);
+    };
+  }, [videoUrl]);
 
   const openVideo = async () => {
     setError("");
     const result = await window.api.openVideo();
     if (!result) return;
     setVideoPath(result.filePath);
-    setVideoUrl(result.fileUrl);
+    try {
+      const media = await window.api.readForPlayback({ filePath: result.filePath });
+      const arrayBuffer = media.bytes.buffer.slice(
+        media.bytes.byteOffset,
+        media.bytes.byteOffset + media.bytes.byteLength
+      ) as ArrayBuffer;
+      const blob = new Blob([arrayBuffer], { type: media.mime || "video/mp4" });
+      const blobUrl = URL.createObjectURL(blob);
+      setVideoUrl(blobUrl);
+    } catch (e) {
+      setError(e instanceof Error ? `動画読み込み失敗: ${e.message}` : "動画読み込み失敗");
+      return;
+    }
     setFps(result.fps > 0 ? result.fps : 30);
     setCrop(null);
     setOverlayItems([]);
@@ -264,12 +323,14 @@ export function App() {
     const w = v.videoWidth;
     const h = v.videoHeight;
     const duration = v.duration || 0;
+    const origin = Number.isFinite(v.currentTime) ? Math.max(0, v.currentTime) : 0;
     const maxW = 960;
     const scale = Math.min(1, maxW / w);
     const dW = Math.round(w * scale);
     const dH = Math.round(h * scale);
     setDisplay({ width: dW, height: dH });
     setRealSize({ width: w, height: h, duration });
+    setTimelineOriginSec(origin);
     const totalFrames = Math.max(1, secToFrame(duration, fps));
     setTrim({ inFrame: 0, outFrame: totalFrames });
     setTimelineRange({ start: 0, end: totalFrames });
@@ -280,7 +341,9 @@ export function App() {
     if (!v) return;
     const inSec = frameToSec(trim.inFrame, fps);
     const outSec = frameToSec(trim.outFrame, fps);
-    if (v.currentTime < inSec || v.currentTime > outSec) v.currentTime = inSec;
+    if (v.currentTime - timelineOriginSec < inSec || v.currentTime - timelineOriginSec > outSec) {
+      v.currentTime = timelineOriginSec + inSec;
+    }
     try {
       await v.play();
     } catch (e) {
@@ -297,7 +360,7 @@ export function App() {
     try {
       const out = await window.api.saveVideo();
       if (!out) return;
-      const realOverlays = toRealOverlays(overlayItems, display.width, display.height, realSize.width, realSize.height).map((o) => ({
+      const realOverlays = toRealOverlays(overlayItems, display.width, display.height, realSize.width, realSize.height, realCrop).map((o) => ({
         ...o,
         start: frameToSec(o.start, fps),
         end: frameToSec(o.end, fps),
@@ -417,7 +480,8 @@ export function App() {
             }}
             onTimeUpdate={() => {
               const t = videoRef.current?.currentTime ?? 0;
-              const f = secToFrame(t, fps);
+              const relativeSec = Math.max(0, t - timelineOriginSec);
+              const f = secToFrame(relativeSec, fps);
               const now = performance.now();
               if (now - lastUiTimeRef.current > 33) {
                 setCurrentFrame(f);
@@ -717,7 +781,7 @@ export function App() {
           onSeekFrame={(f) => {
             const frame = Math.max(0, Math.round(f));
             setCurrentFrame(frame);
-            if (videoRef.current) videoRef.current.currentTime = frameToSec(frame, fps);
+            if (videoRef.current) videoRef.current.currentTime = timelineOriginSec + frameToSec(frame, fps);
           }}
         />
       </TimelineContext>

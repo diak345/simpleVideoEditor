@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("api", {
   openVideo: () =>
     ipcRenderer.invoke("dialog:openVideo") as Promise<{ filePath: string; fileUrl: string; fps: number } | null>,
+  readForPlayback: (payload: { filePath: string }) =>
+    ipcRenderer.invoke("video:readForPlayback", payload) as Promise<{ bytes: Uint8Array; mime: string }>,
   saveVideo: () => ipcRenderer.invoke("dialog:saveVideo") as Promise<string | null>,
   exportCrop: (payload: {
     input: string;

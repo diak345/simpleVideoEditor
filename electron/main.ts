@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, protocol } from "electron";
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 
@@ -156,6 +157,18 @@ ipcMain.handle("dialog:saveVideo", async () => {
   return result.filePath;
 });
 
+ipcMain.handle("video:readForPlayback", async (_event, payload: { filePath: string }) => {
+  const filePath = payload.filePath;
+  if (!existsSync(filePath)) {
+    throw new Error(`file not found: ${filePath}`);
+  }
+  const bytes = readFileSync(filePath);
+  return {
+    bytes: Uint8Array.from(bytes),
+    mime: getMimeType(filePath),
+  };
+});
+
 ipcMain.handle("ffmpeg:crop", async (_event, payload: {
   input: string;
   output: string;
@@ -204,11 +217,12 @@ ipcMain.handle("ffmpeg:crop", async (_event, payload: {
       const cx = Math.round(overlay.x);
       const cy = Math.round(overlay.y);
       const r = Math.max(2, Math.round(overlay.radius));
-      for (let deg = 0; deg < 360; deg += 6) {
+      const thickness = 2;
+      for (let deg = 0; deg < 360; deg += 1) {
         const rad = (deg * Math.PI) / 180;
         const x = Math.round(cx + r * Math.cos(rad));
         const y = Math.round(cy + r * Math.sin(rad));
-        filters.push(`drawbox=x=${x}:y=${y}:w=2:h=2:color=red:t=fill:${enableExpr(localStart, Math.min(localEnd, duration))}`);
+        filters.push(`drawbox=x=${x - Math.floor(thickness / 2)}:y=${y - Math.floor(thickness / 2)}:w=${thickness}:h=${thickness}:color=red:t=fill:${enableExpr(localStart, Math.min(localEnd, duration))}`);
       }
       continue;
     }
@@ -220,16 +234,49 @@ ipcMain.handle("ffmpeg:crop", async (_event, payload: {
       const y1 = Math.round(overlay.y + (overlay.points[3] ?? 0));
       const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
       const thickness = Math.max(1, Math.round(overlay.strokeWidth));
+      const dx = x1 - x0;
+      const dy = y1 - y0;
+      const len = Math.max(1, Math.sqrt(dx * dx + dy * dy));
+      const ux = dx / len;
+      const uy = dy / len;
+
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
         const x = Math.round(x0 + (x1 - x0) * t);
         const y = Math.round(y0 + (y1 - y0) * t);
         filters.push(`drawbox=x=${x}:y=${y}:w=${thickness}:h=${thickness}:color=cyan:t=fill:${enableExpr(localStart, Math.min(localEnd, duration))}`);
       }
+
+      const headLen = Math.max(8, thickness * 4);
+      const angle = Math.PI / 6; // 30deg
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
+      const rx1 = ux * cos - uy * sin;
+      const ry1 = ux * sin + uy * cos;
+      const rx2 = ux * cos + uy * sin;
+      const ry2 = -ux * sin + uy * cos;
+      const hx1 = Math.round(x1 - rx1 * headLen);
+      const hy1 = Math.round(y1 - ry1 * headLen);
+      const hx2 = Math.round(x1 - rx2 * headLen);
+      const hy2 = Math.round(y1 - ry2 * headLen);
+
+      const drawSegment = (sx: number, sy: number, ex: number, ey: number) => {
+        const n = Math.max(Math.abs(ex - sx), Math.abs(ey - sy), 1);
+        for (let i = 0; i <= n; i++) {
+          const t = i / n;
+          const x = Math.round(sx + (ex - sx) * t);
+          const y = Math.round(sy + (ey - sy) * t);
+          filters.push(`drawbox=x=${x}:y=${y}:w=${thickness}:h=${thickness}:color=cyan:t=fill:${enableExpr(localStart, Math.min(localEnd, duration))}`);
+        }
+      };
+      drawSegment(x1, y1, hx1, hy1);
+      drawSegment(x1, y1, hx2, hy2);
     }
   }
 
-  const args = ["-y", "-i", input, "-ss", inPoint.toFixed(3), "-t", duration.toFixed(3), "-filter:v", filters.join(","), output];
+  const filterScriptPath = path.join(tmpdir(), `videoeditor-filter-${Date.now()}-${Math.random().toString(16).slice(2)}.txt`);
+  writeFileSync(filterScriptPath, filters.join(","), "utf8");
+  const args = ["-y", "-i", input, "-ss", inPoint.toFixed(3), "-t", duration.toFixed(3), "-filter_script:v", filterScriptPath, output];
 
   return new Promise<{ ok: true }>((resolve, reject) => {
     const proc = spawn("ffmpeg", args, {
@@ -246,6 +293,11 @@ ipcMain.handle("ffmpeg:crop", async (_event, payload: {
     });
 
     proc.on("close", (code) => {
+      try {
+        unlinkSync(filterScriptPath);
+      } catch {
+        // noop
+      }
       if (code === 0) {
         resolve({ ok: true });
       } else {
