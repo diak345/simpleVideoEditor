@@ -1,0 +1,100 @@
+:root {
+  font-family: "Segoe UI", sans-serif;
+  color: #eaf2f2;
+  background: radial-gradient(circle at 20% 20%, #1d3940, #0f1820 65%);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+.app {
+  min-height: 100vh;
+  padding: 18px;
+}
+
+.header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+button {
+  background: #15b8a6;
+  color: #062726;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.canvas-area {
+  position: relative;
+  border: 1px solid #28464e;
+  background: #000;
+}
+
+.canvas-area video {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.overlay-stage {
+  position: absolute !important;
+  inset: 0;
+}
+
+.controls {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.timeline {
+  margin-top: 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 8px 12px;
+  display: grid;
+  gap: 6px;
+}
+
+.timeline input[type="range"] {
+  width: 100%;
+}
+
+.timeline input,
+.timeline select,
+.timeline label {
+  width: 100%;
+  display: block;
+}
+
+.timeline input,
+.timeline select {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #eaf2f2;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.meta {
+  margin-top: 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.error {
+  margin: 0;
+  color: #ff7b7b;
+  white-space: pre-wrap;
+}
