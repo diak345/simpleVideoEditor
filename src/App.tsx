@@ -198,8 +198,6 @@ function TimelineView(props: {
       <div style={{ marginTop: 8 }}>
         <input type="range" min={0} max={Math.max(props.durationFrames, 1)} step={1} value={Math.min(props.currentFrame, props.durationFrames)} onChange={(e) => props.onSeekFrame(Number(e.target.value))} disabled={props.durationFrames <= 0} />
         <div style={{ display: "flex", gap: 8 }}>
-          <button onClick={() => props.onSeekFrame(Math.max(0, props.currentFrame - 1))}>-1f</button>
-          <button onClick={() => props.onSeekFrame(Math.min(props.durationFrames, props.currentFrame + 1))}>+1f</button>
           <div>再生位置: f{props.currentFrame} ({frameToSec(props.currentFrame, props.fps).toFixed(2)}s / {cursorPercent.toFixed(1)}%)</div>
         </div>
       </div>
@@ -916,12 +914,9 @@ export function App() {
       </div>
 
       <div className="meta">
-        <div>Source: {videoUrl || "-"}</div>
         <div>Video: {realSize.width} x {realSize.height} / {realSize.duration.toFixed(2)}s</div>
         <div>FPS: {fps.toFixed(3)}</div>
         <div>Trim: in=f{trim.inFrame} out=f{trim.outFrame} duration={(trim.outFrame - trim.inFrame)}fr ({frameToSec(trim.outFrame - trim.inFrame, fps).toFixed(2)}s)</div>
-        <div>Crop(UI): {crop ? `x=${Math.round(crop.x)} y=${Math.round(crop.y)} w=${Math.round(crop.width)} h=${Math.round(crop.height)}` : "未作成"}</div>
-        <div>Crop(Real): {realCrop ? `x=${realCrop.x} y=${realCrop.y} w=${realCrop.width} h=${realCrop.height}` : "-"}</div>
         {error && <pre className="error">{error}</pre>}
       </div>
     </div>
