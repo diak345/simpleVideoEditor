@@ -55,6 +55,63 @@ button:disabled {
   display: flex;
   gap: 10px;
   margin-top: 14px;
+  align-items: center;
+}
+
+.openscreen-controls {
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 6px 10px;
+}
+
+.play-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: #fff;
+  color: #111;
+  font-weight: 700;
+  padding: 0;
+}
+
+.time-label {
+  font-size: 11px;
+  color: #cfd8dc;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-wrap {
+  position: relative;
+  min-width: 300px;
+  width: 36vw;
+  max-width: 640px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+}
+
+.progress-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+.progress-fill {
+  height: 100%;
+  background: #34b27b;
+  border-radius: 999px;
+}
+
+.progress-wrap input[type="range"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
 }
 
 .timeline {

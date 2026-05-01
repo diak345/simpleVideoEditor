@@ -32,6 +32,13 @@ function toRealCrop(uiCrop: Crop, displayW: number, displayH: number, realW: num
   };
 }
 
+function formatPlaybackTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
 function toRealOverlays(
   overlays: OverlayItem[],
   displayW: number,
@@ -125,7 +132,6 @@ function TimelineRow(props: { rowId: string; label: string; itemId: string; span
 
 function TimelineView(props: {
   durationFrames: number;
-  trim: TrimFrames;
   overlays: OverlayItem[];
   selectedOverlayId: string | null;
   onSelectOverlay: (id: string | null) => void;
@@ -161,31 +167,9 @@ function TimelineView(props: {
   });
 
   const cursorPercent = props.durationFrames > 0 ? (props.currentFrame / props.durationFrames) * 100 : 0;
-  const tickStep = Math.max(1, Math.round(props.fps));
-  const ticks: number[] = [];
-  for (let f = 0; f <= props.durationFrames; f += tickStep) ticks.push(f);
 
   return (
     <div className="timeline">
-      <div style={{ display: "grid", gridTemplateColumns: "140px 1fr", fontSize: 11, opacity: 0.9 }}>
-        <div style={{ padding: "4px 8px", borderRight: "1px solid rgba(255,255,255,0.12)" }}>Ruler</div>
-        <div style={{ position: "relative", height: 20, overflow: "hidden" }}>
-          {ticks.map((f) => (
-            <div
-              key={`tick-${f}`}
-              style={{
-                position: "absolute",
-                left: `${(f / Math.max(props.durationFrames, 1)) * 100}%`,
-                top: 0,
-                transform: "translateX(-50%)",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {f}
-            </div>
-          ))}
-        </div>
-      </div>
       <div ref={setTimelineRef} style={{ ...style, border: "1px solid rgba(255,255,255,0.16)", borderRadius: 8, overflow: "hidden" }}>
         <div
           style={{
@@ -199,20 +183,13 @@ function TimelineView(props: {
             pointerEvents: "none",
           }}
         />
-        <TimelineRow
-          rowId="trim-row"
-          itemId="trim-item"
-          span={{ start: props.trim.inFrame, end: props.trim.outFrame }}
-          label={`Trim f${props.trim.inFrame}-f${props.trim.outFrame}`}
-          onSelect={() => props.onSelectOverlay(null)}
-        />
         {props.overlays.map((item, idx) => (
           <TimelineRow
             key={item.id}
             rowId={`overlay-row-${item.id}`}
             itemId={`overlay-item-${item.id}`}
             span={{ start: item.startFrame, end: item.endFrame }}
-            label={`${idx + 1}. ${item.type}`}
+            label={item.type}
             selected={props.selectedOverlayId === item.id}
             onSelect={() => props.onSelectOverlay(item.id)}
           />
@@ -242,6 +219,7 @@ export function App() {
   const [trim, setTrim] = useState<TrimFrames>({ inFrame: 0, outFrame: 1 });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
   const [overlayItems, setOverlayItems] = useState<OverlayItem[]>([]);
   const [drawingStart, setDrawingStart] = useState<{ x: number; y: number } | null>(null);
   const [currentFrame, setCurrentFrame] = useState(0);
@@ -345,6 +323,7 @@ export function App() {
       v.currentTime = timelineOriginSec + inSec;
     }
     try {
+      v.playbackRate = playbackRate;
       await v.play();
     } catch (e) {
       setError(e instanceof Error ? e.message : "再生に失敗しました");
@@ -439,6 +418,68 @@ export function App() {
     });
   };
 
+  const deleteSelectedOverlay = () => {
+    if (!selectedOverlayId) return;
+    setOverlayItems((prev) => {
+      const next = prev.filter((x) => x.id !== selectedOverlayId);
+      pushHistory({ crop, trim, overlays: next });
+      return next;
+    });
+    setSelectedOverlayId(null);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) {
+        if (e.key === "Delete" || e.key === "Backspace") {
+          e.preventDefault();
+          deleteSelectedOverlay();
+        }
+        return;
+      }
+
+      const k = e.key.toLowerCase();
+      if (k === "z" && !e.shiftKey) {
+        e.preventDefault();
+        applySnapshot(historyIndex - 1);
+        return;
+      }
+      if (k === "z" && e.shiftKey) {
+        e.preventDefault();
+        applySnapshot(historyIndex + 1);
+        return;
+      }
+      if (k === "t") {
+        e.preventDefault();
+        addOverlay("text");
+        return;
+      }
+      if (k === "r") {
+        e.preventDefault();
+        setDrawMode("rect");
+        setSelectedOverlayId(null);
+        return;
+      }
+      if (k === "e") {
+        e.preventDefault();
+        setDrawMode("circle");
+        setSelectedOverlayId(null);
+        return;
+      }
+      if (k === "y") {
+        e.preventDefault();
+        setDrawMode("arrow");
+        setSelectedOverlayId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [historyIndex, selectedOverlayId, crop, trim, overlayItems]);
+
   return (
     <div className="app">
       <div className="header">
@@ -446,18 +487,7 @@ export function App() {
         <button onClick={() => addOverlay("text")}>Text追加</button>
         <button onClick={() => { setDrawMode("rect"); setSelectedOverlayId(null); }}>四角描画モード</button>
         <button onClick={() => { setDrawMode("circle"); setSelectedOverlayId(null); }}>丸描画モード</button>
-        <button
-          onClick={() => {
-            if (!selectedOverlayId) return;
-            setOverlayItems((prev) => {
-              const next = prev.filter((x) => x.id !== selectedOverlayId);
-              pushHistory({ crop, trim, overlays: next });
-              return next;
-            });
-            setSelectedOverlayId(null);
-          }}
-          disabled={!selectedOverlayId}
-        >
+        <button onClick={deleteSelectedOverlay} disabled={!selectedOverlayId}>
           選択削除
         </button>
         <button onClick={() => applySnapshot(historyIndex - 1)} disabled={historyIndex <= 0}>Undo</button>
@@ -655,7 +685,7 @@ export function App() {
               if (item.type === "circle") {
                 return <Circle key={item.id} x={item.x} y={item.y} radius={item.radius} stroke="#f07167" draggable onMouseDown={() => setSelectedOverlayId(item.id)} onTap={() => setSelectedOverlayId(item.id)} onDragStart={() => setSelectedOverlayId(item.id)} onDragMove={(e) => updateOverlayItemPos(item.id, e.target.x(), e.target.y(), false)} onDragEnd={(e) => updateOverlayItemPos(item.id, e.target.x(), e.target.y(), true)} />;
               }
-              return <Arrow key={item.id} x={item.x} y={item.y} points={item.points} stroke="#9ad1d4" fill="#9ad1d4" strokeWidth={item.strokeWidth} pointerLength={8 + item.strokeWidth} pointerWidth={8 + item.strokeWidth} draggable onMouseDown={() => setSelectedOverlayId(item.id)} onTap={() => setSelectedOverlayId(item.id)} onDragStart={() => setSelectedOverlayId(item.id)} onDragMove={(e) => updateOverlayItemPos(item.id, e.target.x(), e.target.y(), false)} onDragEnd={(e) => updateOverlayItemPos(item.id, e.target.x(), e.target.y(), true)} />;
+              return <Arrow key={item.id} x={item.x} y={item.y} points={item.points} stroke="#9ad1d4" fill="#9ad1d4" strokeWidth={item.strokeWidth} hitStrokeWidth={24} pointerLength={8 + item.strokeWidth} pointerWidth={8 + item.strokeWidth} draggable onMouseDown={() => setSelectedOverlayId(item.id)} onTap={() => setSelectedOverlayId(item.id)} onDragStart={() => setSelectedOverlayId(item.id)} onDragMove={(e) => updateOverlayItemPos(item.id, e.target.x(), e.target.y(), false)} onDragEnd={(e) => updateOverlayItemPos(item.id, e.target.x(), e.target.y(), true)} />;
             })}
 
             {selectedOverlay?.type === "rect" && (
@@ -740,9 +770,57 @@ export function App() {
         </Stage>
       </div>
 
-      <div className="controls">
-        <button onClick={play}>再生</button>
-        <button onClick={pause}>一時停止</button>
+      <div className="controls openscreen-controls">
+        <button
+          className="play-btn"
+          onClick={() => {
+            if (videoRef.current?.paused) play();
+            else pause();
+          }}
+          aria-label="play-pause"
+        >
+          {videoRef.current?.paused === false ? "❚❚" : "▶"}
+        </button>
+        <span className="time-label">{formatPlaybackTime(frameToSec(currentFrame, fps))}</span>
+        <div className="progress-wrap">
+          <div className="progress-track">
+            <div
+              className="progress-fill"
+              style={{ width: `${Math.max(0, Math.min(100, (currentFrame / Math.max(1, secToFrame(realSize.duration, fps))) * 100))}%` }}
+            />
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.max(1, secToFrame(realSize.duration, fps))}
+            step={1}
+            value={Math.min(currentFrame, Math.max(1, secToFrame(realSize.duration, fps)))}
+            onChange={(e) => {
+              const frame = Number(e.target.value);
+              setCurrentFrame(frame);
+              if (videoRef.current) videoRef.current.currentTime = timelineOriginSec + frameToSec(frame, fps);
+            }}
+          />
+        </div>
+        <span className="time-label">{formatPlaybackTime(realSize.duration)}</span>
+        <button onClick={() => { const nf = Math.max(0, currentFrame - 1); setCurrentFrame(nf); if (videoRef.current) videoRef.current.currentTime = timelineOriginSec + frameToSec(nf, fps); }}>-1f</button>
+        <button onClick={() => { const nf = Math.min(secToFrame(realSize.duration, fps), currentFrame + 1); setCurrentFrame(nf); if (videoRef.current) videoRef.current.currentTime = timelineOriginSec + frameToSec(nf, fps); }}>+1f</button>
+        <button onClick={() => { if (videoRef.current) { videoRef.current.currentTime = timelineOriginSec + frameToSec(trim.inFrame, fps); setCurrentFrame(trim.inFrame); } }}>In</button>
+        <button onClick={() => { if (videoRef.current) { videoRef.current.currentTime = timelineOriginSec + frameToSec(trim.outFrame, fps); setCurrentFrame(trim.outFrame); } }}>Out</button>
+        <select
+          value={playbackRate}
+          onChange={(e) => {
+            const rate = Number(e.target.value);
+            setPlaybackRate(rate);
+            if (videoRef.current) videoRef.current.playbackRate = rate;
+          }}
+        >
+          <option value={0.25}>0.25x</option>
+          <option value={0.5}>0.5x</option>
+          <option value={1}>1x</option>
+          <option value={1.5}>1.5x</option>
+          <option value={2}>2x</option>
+        </select>
         <button disabled={!videoPath || !realCrop || busy} onClick={exportVideo}>{busy ? "書き出し中..." : "書き出し"}</button>
       </div>
 
@@ -755,10 +833,19 @@ export function App() {
       >
         <TimelineView
           durationFrames={Math.max(1, secToFrame(realSize.duration, fps))}
-          trim={trim}
           overlays={overlayItems}
           selectedOverlayId={selectedOverlayId}
-          onSelectOverlay={setSelectedOverlayId}
+          onSelectOverlay={(id) => {
+            setSelectedOverlayId(id);
+            if (!id) return;
+            const item = overlayItems.find((x) => x.id === id);
+            if (!item) return;
+            const frame = item.startFrame;
+            setCurrentFrame(frame);
+            if (videoRef.current) {
+              videoRef.current.currentTime = timelineOriginSec + frameToSec(frame, fps);
+            }
+          }}
           onTrimChange={(next) => {
             const clamped = clampTrim(next, Math.max(1, secToFrame(realSize.duration, fps)));
             setTrim(clamped);
